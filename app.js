@@ -2341,9 +2341,26 @@ function afterAuthReady() {
     src = DriveSource(id);
     ensureToken().then(openBoard).catch((e) => fail(e.message));
   };
-  $("#folderGo").onclick = () => { const id = folderIdFrom($("#folderInput").value.trim()); if (!id) return status("Link thư mục không hợp lệ", 3000); go(id); };
-  if (fid) { $("#emptyMsg").textContent = "Bấm Đăng nhập Google để mở bảng."; $("#btnLogin").onclick = () => go(fid); }
-  else { $("#emptyMsg").textContent = "Đăng nhập rồi dán link thư mục dự án."; $("#folderBox").classList.remove("hidden"); $("#btnLogin").onclick = () => ensureToken(); }
+  const msg = (t, err) => { $("#emptyMsg").style.color = err ? "#b91c1c" : ""; $("#emptyMsg").textContent = t; };
+  $("#folderGo").onclick = () => { const id = folderIdFrom($("#folderInput").value.trim()); if (!id) return msg("⚠ Link thư mục không hợp lệ – cần dạng https://drive.google.com/drive/folders/…", true); go(id); };
+  $("#folderInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#folderGo").click(); });
+  // tự tìm thư mục dự án (tên trong config, có chứa _BOARD) trên Drive của người đăng nhập
+  const autoFind = async () => {
+    const name = CFG.folderName; if (!name) return msg("Đã đăng nhập. Dán link thư mục dự án trên Drive rồi bấm Mở.");
+    msg("Đã đăng nhập – đang tìm thư mục “" + name + "” trên Drive…");
+    try {
+      const API = "https://www.googleapis.com/drive/v3/files", all = "&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives&pageSize=50";
+      const qs = (s) => encodeURIComponent(s);
+      const r = await (await gfetch(`${API}?q=${qs(`name='${name.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)${all}`)).json();
+      for (const f of r.files || []) {
+        const b = await (await gfetch(`${API}?q=${qs(`'${f.id}' in parents and name='_BOARD' and trashed=false`)}&fields=files(id)${all}`)).json();
+        if (b.files && b.files.length) return go(f.id);
+      }
+      msg("Đã đăng nhập (" + ((me && me.email) || "") + ") nhưng không thấy thư mục “" + name + "” có _BOARD. Dán link thư mục dự án trên Drive rồi bấm Mở.", true);
+    } catch (e) { msg("Đã đăng nhập. Không tự tìm được thư mục (" + e.message + "). Dán link thư mục dự án rồi bấm Mở.", true); }
+  };
+  if (fid) { msg("Bấm Đăng nhập Google để mở bảng."); $("#btnLogin").onclick = () => go(fid); }
+  else { msg("Bấm Đăng nhập Google – bảng sẽ tự tìm thư mục dự án (hoặc dán link thư mục rồi bấm Mở)."); $("#folderBox").classList.remove("hidden"); $("#btnLogin").onclick = () => ensureToken().then(autoFind).catch((e) => fail(e.message)); }
 }
 start();
 (function () {
