@@ -83,7 +83,7 @@ function DriveSource(rootId) {
   async function list(folderId) {
     let out = [], pt = "";
     do {
-      const r = await (await gfetch(`${API}?q=${q(`'${folderId}' in parents and trashed=false`)}&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pt ? "&pageToken=" + pt : ""}`)).json();
+      const r = await (await gfetch(`${API}?q=${q(`'${folderId}' in parents and trashed=false`)}&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pt ? "&pageToken=" + pt : ""}`)).json();
       out = out.concat(r.files); pt = r.nextPageToken;
     } while (pt);
     return out;
@@ -99,6 +99,7 @@ function DriveSource(rootId) {
           list(id).then((fs) => {
             for (const f of fs) {
               const p = pre ? pre + "/" + f.name : f.name;
+              if (f.mimeType === "application/vnd.google-apps.shortcut" && f.shortcutDetails && f.shortcutDetails.targetMimeType === "application/vnd.google-apps.folder") { f.id = f.shortcutDetails.targetId; f.mimeType = "application/vnd.google-apps.folder"; }
               if (f.mimeType === "application/vnd.google-apps.folder") {
                 if (onlyBoard && !pre && f.name !== "_BOARD") continue;
                 if (!onlyBoard && !pre && f.name === "_BOARD") continue;
@@ -534,7 +535,7 @@ function search() {
   const list = $("#rList"); list.innerHTML = "";
   $("#rCount").textContent = `${results.length} trang có “${q}”`;
   results.slice(0, 300).forEach((r, i) => {
-    const d = board.docs[r.p.doc];
+    const d = board.docs[r.p.doc] || { name: (docsAll[r.p.doc] || {}).name || "(đang đọc danh sách file…)" };
     const row = el("div", "res");
     row.appendChild(el("div", "rt", `${d.name} — tr. ${r.p.page}`));
     const sn = el("div", "rs"); sn.innerHTML = snippet(r.p.text, ts); row.appendChild(sn);
@@ -886,7 +887,7 @@ function renderWbs() {
       }
     }
     if (!filtering && z.spec_unlinked && z.spec_unlinked.length) {
-      box.appendChild(el("div", "wc", "Có trong SPEC nhưng chưa thấy dòng BOQ"));
+      box.appendChild(el("div", "wc", z.unlinked_title || "Có trong SPEC nhưng chưa thấy dòng BOQ"));
       for (const u of z.spec_unlinked) { const r = el("div", "wi"); r.appendChild(el("span", "n", "·")); r.appendChild(el("span", "t", u.code + " – " + u.desc + " (" + u.loc + ")")); r.appendChild(el("span", "q", "tr." + u.page)); r.onclick = () => goPage(u.doc, u.page); box.appendChild(r); }
     }
   });
@@ -968,12 +969,13 @@ function openWbsItem(id, noFocus) {
   const B = $("#wbsdBody"); B.innerHTML = ""; $("#wbsdTitle").textContent = z.title + " · " + p.title;
   const D0 = dv(it);
   B.appendChild(el("h3", null, D0.stt + ". " + D0.name));
-  B.appendChild(el("div", "sub", it.cat + (fmtQ(D0.qty, D0.unit) ? " · " + fmtQ(D0.qty, D0.unit) : "") + " · BOQ NEM mục: " + it.boq_group + (D0.ov ? " · ✎ sửa tay bởi " + D0.ov.by : "")));
+  B.appendChild(el("div", "sub", it.cat + (fmtQ(D0.qty, D0.unit) ? " · " + fmtQ(D0.qty, D0.unit) : "") + (it.boq_group ? " · BOQ mục: " + it.boq_group : "") + (D0.ov ? " · ✎ sửa tay bởi " + D0.ov.by : "")));
   // phạm vi
+  if (it.matrix && it.matrix !== "—") {
   B.appendChild(el("h4", null, "Phạm vi"));
   const sc = el("div", "wbox" + (it.matrix === "NEM" ? "" : " err"));
   sc.className = "wbox" + (it.matrix === "NEM" ? "" : it.matrix === "Central" ? " err" : " warn");
-  sc.textContent = "Báo giá (BOQ): NEM · Ma trận phạm vi cho '" + it.cat + "': " + it.matrix + (it.matrix === "NEM" ? " ✓ khớp" : it.matrix === "Central" ? " ✗ không khớp" : " (chưa có nhà thầu trong ma trận)"); B.appendChild(sc);
+  sc.textContent = "Báo giá (BOQ): NEM · Ma trận phạm vi cho '" + it.cat + "': " + it.matrix + (it.matrix === "NEM" ? " ✓ khớp" : it.matrix === "Central" ? " ✗ không khớp" : " (chưa có nhà thầu trong ma trận)"); B.appendChild(sc); }
   if (it.desc) { B.appendChild(el("h4", null, "Mô tả vật liệu theo BOQ")); const d = el("div", "wbox"); d.style.whiteSpace = "pre-wrap"; d.textContent = it.desc; B.appendChild(d); }
   if (it.warnings.length) { B.appendChild(el("h4", null, "Cần rà soát")); for (const w of it.warnings) B.appendChild(el("div", "wbox warn", "⚠ " + w)); }
   const linkRow = (key, title, sub, click, conf, pg) => {
@@ -988,12 +990,14 @@ function openWbsItem(id, noFocus) {
     return r;
   };
   B.appendChild(mainBox(id, it));
+  if (it.specs.length || !(wbsBase && wbsBase.no_specs)) {
   B.appendChild(el("h4", null, "SPEC (" + it.specs.length + ")"));
   if (!it.specs.length) B.appendChild(el("div", "wbox warn", "Chưa có mã SPEC gắn với dòng này."));
+  }
   for (const s of it.specs) B.appendChild(linkRow("s:" + s.code, s.code + " · " + s.desc, s.loc + " · " + s.product + " · NCC: " + s.supplier, () => goPage(s.doc, s.page), s.conf === "cao" ? "Gợi ý: khớp tên" : "Gợi ý: tham khảo, cần xác nhận", { doc: s.doc, page: s.page }));
   B.appendChild(el("h4", null, "Bản vẽ (" + it.drawings.length + ")"));
-  if (!it.drawings.length) B.appendChild(el("div", "wbox warn", "Chưa có bản vẽ DD cho dòng này."));
-  for (const d of it.drawings) B.appendChild(linkRow("d:" + (d.doc === "d4407d2f69" ? "" : d.doc + ":") + d.page, d.label, d.sub || "Trang " + d.page + " – DD 1st Submission", () => goPage(d.doc, d.page, d.boxes), null, { doc: d.doc, page: d.page }));
+  if (!it.drawings.length) B.appendChild(el("div", "wbox warn", "Chưa tìm thấy bản vẽ cho dòng này."));
+  for (const d of it.drawings) B.appendChild(linkRow("d:" + (d.doc === "d4407d2f69" ? "" : d.doc + ":") + d.page, d.label, d.sub || "Trang " + d.page, () => goPage(d.doc, d.page, d.boxes), null, { doc: d.doc, page: d.page }));
   { // trang người dùng tự gắn từ bảng
     const ex = [];
     for (const [owner, d] of Object.entries(notes)) { const r = d.wbs && d.wbs[id]; if (r && r.extra) for (const x of r.extra) ex.push({ x, owner, d, mine: !!me && owner === me.email }); }
